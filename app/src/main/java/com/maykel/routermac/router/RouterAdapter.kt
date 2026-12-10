@@ -7,6 +7,11 @@ data class RouterCapabilities(
     val canBlockDevices: Boolean = false,
     val canUnblockDevices: Boolean = false,
     val supportsHttps: Boolean = false,
+    val canListLanDevices: Boolean = false,
+    val canListDhcpLeases: Boolean = false,
+    val canReadWlanInformation: Boolean = false,
+    val canReadMacFilter: Boolean = false,
+    val canModifyMacFilter: Boolean = false,
 )
 
 data class RouterSession(val authenticated: Boolean)

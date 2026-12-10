@@ -34,10 +34,93 @@ data class DeviceRecord(
     val presence: Presence = Presence.UNKNOWN,
     val source: DiscoverySource,
     val lastSeenEpochMillis: Long,
+    val status: DeviceStatus = DeviceStatus.UNKNOWN,
+    val observations: List<DeviceObservation> = emptyList(),
 )
 
+/** Status is only authoritative when a router observation explicitly reports it. */
+enum class DeviceStatus { ONLINE, OFFLINE, UNKNOWN }
+
+enum class DeviceDataSource { LAN, DHCP, WLAN, REACHABILITY_PROBE, ARP_NEIGHBOR_TABLE, MDNS, SSDP }
+
+/** One source's view of a device. Null fields mean that source did not report that field. */
+data class DeviceObservation(
+    val source: DeviceDataSource,
+    val ipAddress: String? = null,
+    val macAddress: String? = null,
+    val hostName: String? = null,
+    val status: DeviceStatus? = null,
+    val remainingLeaseTime: String? = null,
+    val port: String? = null,
+    val wifiBand: String? = null,
+    val networkName: String? = null,
+    val observedAtEpochMillis: Long,
+)
+
+/** Combines router tables and local discovery without discarding source provenance. */
+object DeviceMerger {
+    fun merge(observations: List<DeviceObservation>): List<DeviceRecord> {
+        val groups = mutableListOf<MutableList<DeviceObservation>>()
+        observations.forEach { observation ->
+            val mac = normalizeMac(observation.macAddress)
+            val ip = observation.ipAddress?.takeIf(String::isNotBlank)
+            val matches = groups.filter { group ->
+                val groupMacs = group.mapNotNull { normalizeMac(it.macAddress) }.toSet()
+                val groupIps = group.mapNotNull { it.ipAddress?.takeIf(String::isNotBlank) }.toSet()
+                (mac != null && mac in groupMacs) ||
+                    (ip != null && ip in groupIps && (mac == null || groupMacs.isEmpty() || mac in groupMacs))
+            }
+            if (matches.isEmpty()) {
+                groups += mutableListOf(observation)
+            } else {
+                val target = matches.first()
+                target += observation
+                matches.drop(1).forEach { other ->
+                    target += other
+                    groups.remove(other)
+                }
+            }
+        }
+        return groups.mapNotNull(::toDevice).sortedWith(compareBy({ it.ipAddress }, { it.macAddress.orEmpty() }))
+    }
+
+    private fun toDevice(group: List<DeviceObservation>): DeviceRecord? {
+        val latestFirst = group.sortedByDescending { it.observedAtEpochMillis }
+        val statuses = group.mapNotNull { it.status }.distinct()
+        val status = if (statuses.size == 1) statuses.single() else DeviceStatus.UNKNOWN
+        val ip = latestFirst.firstNotNullOfOrNull { it.ipAddress?.takeIf(String::isNotBlank) } ?: return null
+        val mac = group.firstNotNullOfOrNull { normalizeMac(it.macAddress) }
+        val hostName = latestFirst.firstNotNullOfOrNull { it.hostName?.takeIf(String::isNotBlank) }
+        val source = latestFirst.first().source.toDiscoverySource()
+        return DeviceRecord(
+            ipAddress = ip,
+            macAddress = mac,
+            name = hostName,
+            presence = if (status == DeviceStatus.UNKNOWN) Presence.UNKNOWN else Presence.RESPONDED,
+            source = source,
+            lastSeenEpochMillis = group.maxOf { it.observedAtEpochMillis },
+            status = status,
+            observations = group.toList(),
+        )
+    }
+
+    private fun normalizeMac(value: String?): String? = value?.trim()?.uppercase()
+        ?.takeIf { MAC_PATTERN.matches(it) }
+
+    private fun DeviceDataSource.toDiscoverySource(): DiscoverySource = when (this) {
+        DeviceDataSource.LAN, DeviceDataSource.DHCP -> DiscoverySource.ROUTER
+        DeviceDataSource.WLAN -> DiscoverySource.ROUTER
+        DeviceDataSource.REACHABILITY_PROBE -> DiscoverySource.REACHABILITY_PROBE
+        DeviceDataSource.ARP_NEIGHBOR_TABLE -> DiscoverySource.ARP_NEIGHBOR_TABLE
+        DeviceDataSource.MDNS -> DiscoverySource.MDNS
+        DeviceDataSource.SSDP -> DiscoverySource.SSDP
+    }
+
+    private val MAC_PATTERN = Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
+}
+
 enum class Presence { RESPONDED, UNKNOWN }
-enum class DiscoverySource { REACHABILITY_PROBE, ARP_NEIGHBOR_TABLE, MDNS, SSDP }
+enum class DiscoverySource { REACHABILITY_PROBE, ARP_NEIGHBOR_TABLE, MDNS, SSDP, ROUTER }
 
 data class ProtocolHost(val ipAddress: String, val source: DiscoverySource, val name: String? = null)
 
