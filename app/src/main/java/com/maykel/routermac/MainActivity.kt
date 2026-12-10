@@ -19,10 +19,11 @@ import com.maykel.routermac.device.DeviceHistoryStore
 import com.maykel.routermac.device.HistoryActivity
 import com.maykel.routermac.network.AndroidNetworkInspector
 import com.maykel.routermac.network.AndroidStandardProtocolDiscovery
+import com.maykel.routermac.network.DeviceStatusCounts
 import com.maykel.routermac.network.DiscoveryReport
 import com.maykel.routermac.network.LocalNetworkScanner
 import com.maykel.routermac.network.NetworkSnapshot
-import com.maykel.routermac.network.Presence
+import com.maykel.routermac.network.statusDescription
 import com.maykel.routermac.ui.DeviceFilter
 import com.maykel.routermac.ui.DeviceListAdapter
 import java.util.concurrent.Executors
@@ -94,7 +95,8 @@ class MainActivity : AppCompatActivity() {
     private fun configureFilters(group: ChipGroup) {
         val options = listOf(
             DeviceFilter.ALL to "Todos",
-            DeviceFilter.RESPONDED to "Respondieron",
+            DeviceFilter.RESPONDED to "Con respuesta",
+            DeviceFilter.OFFLINE to "Fuera de línea",
             DeviceFilter.UNKNOWN to "Sin confirmar",
         )
         options.forEachIndexed { index, (filter, label) ->
@@ -152,9 +154,8 @@ class MainActivity : AppCompatActivity() {
                 latestReport = report
                 val newlyObserved = historyStore.record(report.devices, report.completedAtEpochMillis)
                 adapter.submit(report.devices, newlyObserved)
-                val responded = report.devices.count { it.presence == Presence.RESPONDED }
-                val unknown = report.devices.size - responded
-                countLabel.text = "DISPOSITIVOS · $responded ACTIVOS · $unknown SIN CONFIRMAR"
+                val counts = DeviceStatusCounts.from(report.devices)
+                countLabel.text = "DISPOSITIVOS · ${counts.online} EN LÍNEA · ${counts.offline} FUERA DE LÍNEA · ${counts.unknown} SIN CONFIRMAR"
                 scanNote.text = buildString {
                     append(report.warning ?: "Hallazgos locales de mejor esfuerzo. La tabla ARP y las respuestas pueden estar incompletas.")
                     if (report.wasRangeLimited) append(" Se revisó una parte de la subred por su tamaño.")
@@ -183,7 +184,7 @@ class MainActivity : AppCompatActivity() {
             append("IP: ${device.ipAddress}\n")
             append("MAC: ${device.macAddress ?: "no disponible"}\n")
             append("Fabricante: ${device.manufacturer ?: "desconocido"}\n")
-            append("Estado: ${if (device.presence == Presence.RESPONDED) "respondió a la comprobación" else "sin confirmar"}\n\n")
+            append("Estado: ${device.statusDescription()}\n\n")
             append("Este router aún no tiene un adaptador autenticado que permita confirmar el bloqueo.")
         }
         AlertDialog.Builder(this)

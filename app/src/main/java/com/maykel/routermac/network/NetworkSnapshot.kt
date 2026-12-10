@@ -61,14 +61,34 @@ data class DeviceObservation(
 object DeviceMerger {
     fun merge(observations: List<DeviceObservation>): List<DeviceRecord> {
         val groups = mutableListOf<MutableList<DeviceObservation>>()
+        val ambiguousIps = observations.groupBy { it.ipAddress?.takeIf(String::isNotBlank) }
+            .filterKeys { it != null }
+            .filterValues { rows -> rows.mapNotNull { normalizeMac(it.macAddress) }.distinct().size > 1 }
+            .keys
         observations.forEach { observation ->
             val mac = normalizeMac(observation.macAddress)
             val ip = observation.ipAddress?.takeIf(String::isNotBlank)
-            val matches = groups.filter { group ->
+            val ipMatches = groups.filter { group ->
                 val groupMacs = group.mapNotNull { normalizeMac(it.macAddress) }.toSet()
                 val groupIps = group.mapNotNull { it.ipAddress?.takeIf(String::isNotBlank) }.toSet()
-                (mac != null && mac in groupMacs) ||
-                    (ip != null && ip in groupIps && (mac == null || groupMacs.isEmpty() || mac in groupMacs))
+                ip != null && ip in groupIps && if (ip in ambiguousIps) {
+                    mac == null && groupMacs.isEmpty()
+                } else {
+                    mac == null || groupMacs.isEmpty() || mac in groupMacs
+                }
+            }
+            val matchingMac = groups.filter { group ->
+                mac != null && group.any { normalizeMac(it.macAddress) == mac }
+            }
+            // An IP-only row may join a MAC group only when that IP identifies one
+            // unambiguous MAC. It must never bridge two devices that reused an IP.
+            val ipMatchMacs = ipMatches.flatMap { group -> group.mapNotNull { normalizeMac(it.macAddress) } }.toSet()
+            val matches = when {
+                mac != null -> (matchingMac + ipMatches.filter { group ->
+                    group.none { normalizeMac(it.macAddress) != null }
+                }).distinct()
+                ipMatchMacs.size <= 1 -> ipMatches
+                else -> emptyList()
             }
             if (matches.isEmpty()) {
                 groups += mutableListOf(observation)
@@ -96,7 +116,11 @@ object DeviceMerger {
             ipAddress = ip,
             macAddress = mac,
             name = hostName,
-            presence = if (status == DeviceStatus.UNKNOWN) Presence.UNKNOWN else Presence.RESPONDED,
+            presence = when {
+                status == DeviceStatus.ONLINE -> Presence.RESPONDED
+                group.any { it.source in setOf(DeviceDataSource.REACHABILITY_PROBE, DeviceDataSource.MDNS, DeviceDataSource.SSDP) } -> Presence.RESPONDED
+                else -> Presence.UNKNOWN
+            },
             source = source,
             lastSeenEpochMillis = group.maxOf { it.observedAtEpochMillis },
             status = status,
@@ -136,3 +160,23 @@ data class DiscoveryReport(
     val completedAtEpochMillis: Long,
     val warning: String? = null,
 )
+
+data class DeviceStatusCounts(val online: Int, val offline: Int, val unknown: Int) {
+    companion object {
+        fun from(devices: List<DeviceRecord>): DeviceStatusCounts = DeviceStatusCounts(
+            online = devices.count { it.status == DeviceStatus.ONLINE },
+            offline = devices.count { it.status == DeviceStatus.OFFLINE },
+            unknown = devices.count { it.status == DeviceStatus.UNKNOWN },
+        )
+    }
+}
+
+fun DeviceRecord.statusDescription(): String = when (status) {
+    DeviceStatus.ONLINE -> "EN LÍNEA · REPORTADO POR EL ROUTER"
+    DeviceStatus.OFFLINE -> "FUERA DE LÍNEA · REPORTADO POR EL ROUTER"
+    DeviceStatus.UNKNOWN -> if (presence == Presence.RESPONDED) {
+        "RESPUESTA OBSERVADA · ESTADO SIN CONFIRMAR"
+    } else {
+        "ESTADO SIN CONFIRMAR"
+    }
+}

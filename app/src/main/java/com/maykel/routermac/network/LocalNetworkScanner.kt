@@ -12,7 +12,13 @@ class LocalNetworkScanner(
     private val probeTimeoutMillis: Int = 300,
     private val scanTimeoutSeconds: Long = 18,
     private val protocolDiscovery: ProtocolHostDiscovery? = null,
+    arpNeighborReader: (() -> List<Pair<String, String>>)? = null,
+    private val reachabilityProbe: (String, Int) -> Boolean = { host, timeout ->
+        InetAddress.getByName(host).isReachable(timeout)
+    },
 ) {
+    private val arpNeighborReader = arpNeighborReader ?: { readSystemArpNeighbors() }
+
     fun scan(network: NetworkSnapshot): DiscoveryReport {
         if (!network.hasUsableIpv4Subnet) {
             return DiscoveryReport(network, emptyList(), 0, false, System.currentTimeMillis())
@@ -21,16 +27,15 @@ class LocalNetworkScanner(
         val local = requireNotNull(network.localAddress)
         val prefix = requireNotNull(network.prefixLength)
         val range = hostRange(local, prefix, maximumHosts)
-        val discovered = linkedMapOf<String, DeviceRecord>()
+        val observations = mutableListOf<DeviceObservation>()
 
-        readArpNeighbors().forEach { neighbor ->
+        arpNeighborReader().forEach { neighbor ->
             if (sameSubnet(neighbor.first, local, prefix)) {
-                discovered[neighbor.first] = DeviceRecord(
+                observations += DeviceObservation(
+                    source = DeviceDataSource.ARP_NEIGHBOR_TABLE,
                     ipAddress = neighbor.first,
                     macAddress = neighbor.second,
-                    presence = Presence.UNKNOWN,
-                    source = DiscoverySource.ARP_NEIGHBOR_TABLE,
-                    lastSeenEpochMillis = System.currentTimeMillis(),
+                    observedAtEpochMillis = System.currentTimeMillis(),
                 )
             }
         }
@@ -41,7 +46,7 @@ class LocalNetworkScanner(
             val tasks = targets.map { host ->
                 Callable {
                     val responded = try {
-                        InetAddress.getByName(host).isReachable(probeTimeoutMillis)
+                        reachabilityProbe(host, probeTimeoutMillis)
                     } catch (_: Exception) {
                         false
                     }
@@ -53,13 +58,14 @@ class LocalNetworkScanner(
                     if (!future.isCancelled) {
                         try {
                             future.get()?.let { host ->
-                                val arpMac = discovered[host]?.macAddress
-                                discovered[host] = DeviceRecord(
+                                val arpMac = observations.lastOrNull {
+                                    it.source == DeviceDataSource.ARP_NEIGHBOR_TABLE && it.ipAddress == host
+                                }?.macAddress
+                                observations += DeviceObservation(
+                                    source = DeviceDataSource.REACHABILITY_PROBE,
                                     ipAddress = host,
                                     macAddress = arpMac,
-                                    presence = Presence.RESPONDED,
-                                    source = DiscoverySource.REACHABILITY_PROBE,
-                                    lastSeenEpochMillis = System.currentTimeMillis(),
+                                    observedAtEpochMillis = System.currentTimeMillis(),
                                 )
                             }
                         } catch (_: Exception) {
@@ -75,35 +81,25 @@ class LocalNetworkScanner(
             .getOrDefault(emptyList())
             .filter { runCatching { sameSubnet(it.ipAddress, local, prefix) }.getOrDefault(false) }
             .forEach { host ->
-                val previous = discovered[host.ipAddress]
-                discovered[host.ipAddress] = if (previous == null) {
-                    DeviceRecord(
-                        ipAddress = host.ipAddress,
-                        name = host.name,
-                        presence = Presence.RESPONDED,
-                        source = host.source,
-                        lastSeenEpochMillis = System.currentTimeMillis(),
-                    )
-                } else {
-                    previous.copy(
-                        name = previous.name ?: host.name,
-                        presence = Presence.RESPONDED,
-                        source = if (previous.source == DiscoverySource.REACHABILITY_PROBE) previous.source else host.source,
-                        lastSeenEpochMillis = System.currentTimeMillis(),
-                    )
-                }
+                val source = host.source.toDeviceDataSource() ?: return@forEach
+                observations += DeviceObservation(
+                    source = source,
+                    ipAddress = host.ipAddress,
+                    hostName = host.name,
+                    observedAtEpochMillis = System.currentTimeMillis(),
+                )
             }
 
         return DiscoveryReport(
             network = network,
-            devices = discovered.values.sortedBy { ipv4ToLong(it.ipAddress) },
+            devices = DeviceMerger.merge(observations),
             scannedHosts = targets.size,
             wasRangeLimited = range.limited,
             completedAtEpochMillis = System.currentTimeMillis(),
         )
     }
 
-    private fun readArpNeighbors(): List<Pair<String, String>> = try {
+    private fun readSystemArpNeighbors(): List<Pair<String, String>> = try {
         File("/proc/net/arp").useLines { lines ->
             lines.drop(1).mapNotNull { row ->
                 val columns = row.trim().split(Regex("\\s+"))
@@ -122,6 +118,14 @@ class LocalNetworkScanner(
     private fun sameSubnet(address: String, local: String, prefix: Int): Boolean {
         val mask = (0xffff_ffffL shl (32 - prefix)) and 0xffff_ffffL
         return (ipv4ToLong(address) and mask) == (ipv4ToLong(local) and mask)
+    }
+
+    private fun DiscoverySource.toDeviceDataSource(): DeviceDataSource? = when (this) {
+        DiscoverySource.REACHABILITY_PROBE -> DeviceDataSource.REACHABILITY_PROBE
+        DiscoverySource.ARP_NEIGHBOR_TABLE -> DeviceDataSource.ARP_NEIGHBOR_TABLE
+        DiscoverySource.MDNS -> DeviceDataSource.MDNS
+        DiscoverySource.SSDP -> DeviceDataSource.SSDP
+        DiscoverySource.ROUTER -> null
     }
 
     internal data class HostRange(val addresses: List<String>, val limited: Boolean)

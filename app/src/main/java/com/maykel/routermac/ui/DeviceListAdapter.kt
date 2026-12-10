@@ -8,7 +8,10 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.maykel.routermac.R
 import com.maykel.routermac.network.DeviceRecord
+import com.maykel.routermac.network.DeviceDataSource
+import com.maykel.routermac.network.DeviceStatus
 import com.maykel.routermac.network.Presence
+import com.maykel.routermac.network.statusDescription
 
 class DeviceListAdapter(
     private val onDeviceSelected: (DeviceRecord) -> Unit,
@@ -50,8 +53,11 @@ class DeviceListAdapter(
         visibleDevices = allDevices.filter { device ->
             val filterMatches = when (filter) {
                 DeviceFilter.ALL -> true
-                DeviceFilter.RESPONDED -> device.presence == Presence.RESPONDED
-                DeviceFilter.UNKNOWN -> device.presence == Presence.UNKNOWN
+                DeviceFilter.RESPONDED -> device.status == DeviceStatus.ONLINE ||
+                    (device.status == DeviceStatus.UNKNOWN && device.presence == Presence.RESPONDED)
+                DeviceFilter.OFFLINE -> device.status == DeviceStatus.OFFLINE
+                DeviceFilter.UNKNOWN -> device.status == DeviceStatus.UNKNOWN &&
+                    device.presence == Presence.UNKNOWN
             }
             val searchText = listOfNotNull(device.name, device.ipAddress, device.macAddress, device.manufacturer)
                 .joinToString(" ")
@@ -79,11 +85,10 @@ class DeviceListAdapter(
             meta.text = buildList {
                 add("MAC  ${device.macAddress ?: "No disponible en Android"}")
                 add("Fabricante  ${device.manufacturer ?: "Desconocido"}")
+                val sources = device.observations.map { it.source }.distinct().map(::sourceLabel)
+                if (sources.isNotEmpty()) add("Fuentes  ${sources.joinToString(", ")}")
             }.joinToString("   ·   ")
-            val observation = when (device.presence) {
-                Presence.RESPONDED -> "RESPONDIÓ A LA COMPROBACIÓN · ACTIVO"
-                Presence.UNKNOWN -> "VISTO EN ARP · ESTADO SIN CONFIRMAR"
-            }
+            val observation = device.statusDescription()
             state.text = if (isNew) "NUEVO · $observation" else observation
             blockButton.isEnabled = false
             blockButton.text = "Bloqueo no disponible para este router"
@@ -91,7 +96,17 @@ class DeviceListAdapter(
             itemView.setOnClickListener { onDeviceSelected(device) }
         }
 
+        private fun sourceLabel(source: DeviceDataSource): String = when (source) {
+            DeviceDataSource.LAN -> "LAN"
+            DeviceDataSource.DHCP -> "DHCP"
+            DeviceDataSource.WLAN -> "WLAN"
+            DeviceDataSource.REACHABILITY_PROBE -> "Sonda de alcance"
+            DeviceDataSource.ARP_NEIGHBOR_TABLE -> "ARP"
+            DeviceDataSource.MDNS -> "mDNS"
+            DeviceDataSource.SSDP -> "SSDP"
+        }
+
     }
 }
 
-enum class DeviceFilter { ALL, RESPONDED, UNKNOWN }
+enum class DeviceFilter { ALL, RESPONDED, OFFLINE, UNKNOWN }

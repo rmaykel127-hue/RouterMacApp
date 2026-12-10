@@ -70,12 +70,92 @@ class DeviceMergerTest {
     }
 
     @Test
+    fun ipOnlyObservationCannotBridgeDevicesWithDifferentMacAddresses() {
+        val rows = listOf(
+            observation(DeviceDataSource.DHCP, "192.168.1.41", "AA:BB:CC:DD:EE:13"),
+            observation(DeviceDataSource.WLAN, "192.168.1.41", "AA:BB:CC:DD:EE:14"),
+            observation(DeviceDataSource.ARP_NEIGHBOR_TABLE, "192.168.1.41", mac = null),
+        )
+        val records = DeviceMerger.merge(rows)
+        val reversedRecords = DeviceMerger.merge(rows.reversed())
+
+        assertEquals(3, records.size)
+        assertEquals(setOf("AA:BB:CC:DD:EE:13", "AA:BB:CC:DD:EE:14", null), records.map { it.macAddress }.toSet())
+        assertEquals(3, reversedRecords.size)
+        assertEquals(setOf("AA:BB:CC:DD:EE:13", "AA:BB:CC:DD:EE:14", null), reversedRecords.map { it.macAddress }.toSet())
+    }
+
+    @Test
     fun missingRouterStatusStaysUnknownRatherThanInferringOfflineOrOnline() {
         val record = DeviceMerger.merge(
             listOf(observation(DeviceDataSource.LAN, "192.168.1.50", "AA:BB:CC:DD:EE:05")),
         ).single()
 
         assertEquals(DeviceStatus.UNKNOWN, record.status)
+        assertEquals(Presence.UNKNOWN, record.presence)
+    }
+
+    @Test
+    fun explicitOnlineAndOfflineStatusesMapToDistinctSafePresence() {
+        val online = DeviceMerger.merge(
+            listOf(observation(DeviceDataSource.DHCP, "192.168.1.51", "AA:BB:CC:DD:EE:15", status = DeviceStatus.ONLINE)),
+        ).single()
+        val offline = DeviceMerger.merge(
+            listOf(observation(DeviceDataSource.DHCP, "192.168.1.52", "AA:BB:CC:DD:EE:16", status = DeviceStatus.OFFLINE)),
+        ).single()
+
+        assertEquals(DeviceStatus.ONLINE, online.status)
+        assertEquals(Presence.RESPONDED, online.presence)
+        assertEquals(DeviceStatus.OFFLINE, offline.status)
+        assertEquals(Presence.UNKNOWN, offline.presence)
+    }
+
+    @Test
+    fun localPositiveObservationDoesNotInventRouterOnlineStatus() {
+        val record = DeviceMerger.merge(
+            listOf(observation(DeviceDataSource.MDNS, "192.168.1.53", mac = null)),
+        ).single()
+
+        assertEquals(DeviceStatus.UNKNOWN, record.status)
+        assertEquals(Presence.RESPONDED, record.presence)
+        assertEquals(listOf(DeviceDataSource.MDNS), record.observations.map { it.source })
+    }
+
+    @Test
+    fun mergedLocalDiscoveryRetainsArpMdnsAndSsdpProvenance() {
+        val record = DeviceMerger.merge(
+            listOf(
+                observation(DeviceDataSource.ARP_NEIGHBOR_TABLE, "192.168.1.54", "AA:BB:CC:DD:EE:17"),
+                observation(DeviceDataSource.MDNS, "192.168.1.54", mac = null, name = "speaker"),
+                observation(DeviceDataSource.SSDP, "192.168.1.54", mac = null),
+            ),
+        ).single()
+
+        assertEquals(
+            setOf(DeviceDataSource.ARP_NEIGHBOR_TABLE, DeviceDataSource.MDNS, DeviceDataSource.SSDP),
+            record.observations.map { it.source }.toSet(),
+        )
+        assertEquals(DeviceStatus.UNKNOWN, record.status)
+        assertEquals("AA:BB:CC:DD:EE:17", record.macAddress)
+        assertEquals("speaker", record.name)
+    }
+
+    @Test
+    fun statusCountsNeverCountOfflineAsOnlineAndLabelsRemainDistinct() {
+        val records = DeviceMerger.merge(
+            listOf(
+                observation(DeviceDataSource.DHCP, "192.168.1.70", "AA:BB:CC:DD:EE:70", status = DeviceStatus.ONLINE),
+                observation(DeviceDataSource.DHCP, "192.168.1.71", "AA:BB:CC:DD:EE:71", status = DeviceStatus.OFFLINE),
+                observation(DeviceDataSource.ARP_NEIGHBOR_TABLE, "192.168.1.72", "AA:BB:CC:DD:EE:72"),
+                observation(DeviceDataSource.MDNS, "192.168.1.73", mac = null),
+            ),
+        )
+        val counts = DeviceStatusCounts.from(records)
+        val offline = records.single { it.status == DeviceStatus.OFFLINE }
+
+        assertEquals(DeviceStatusCounts(online = 1, offline = 1, unknown = 2), counts)
+        assertEquals("FUERA DE LÍNEA · REPORTADO POR EL ROUTER", offline.statusDescription())
+        assertFalse(offline.statusDescription().contains("ACTIVO"))
     }
 
     @Test

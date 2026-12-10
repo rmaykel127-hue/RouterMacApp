@@ -31,4 +31,58 @@ class LocalNetworkScannerTest {
 
         assertEquals(listOf("192.168.10.1", "192.168.10.2"), range.addresses)
     }
+
+    @Test
+    fun failedReachabilityProbeDoesNotTurnAnArpObservationOffline() {
+        val scanner = LocalNetworkScanner(
+            probeTimeoutMillis = 1,
+            protocolDiscovery = ProtocolHostDiscovery { emptyList() },
+            arpNeighborReader = { listOf("192.0.2.2" to "AA:BB:CC:DD:EE:22") },
+            reachabilityProbe = { _, _ -> false },
+        )
+
+        val report = scanner.scan(
+            NetworkSnapshot(
+                wifiConnected = true,
+                gateway = "192.0.2.1",
+                localAddress = "192.0.2.1",
+                prefixLength = 30,
+            ),
+        )
+
+        val device = report.devices.single()
+        assertEquals(DeviceStatus.UNKNOWN, device.status)
+        assertEquals(Presence.UNKNOWN, device.presence)
+        assertEquals(listOf(DeviceDataSource.ARP_NEIGHBOR_TABLE), device.observations.map { it.source })
+        assertTrue(report.devices.none { it.status == DeviceStatus.OFFLINE })
+    }
+
+    @Test
+    fun scanMergesSameHostProtocolObservationsWithoutDroppingTheirSources() {
+        val scanner = LocalNetworkScanner(
+            protocolDiscovery = ProtocolHostDiscovery {
+                listOf(
+                    ProtocolHost("192.0.2.2", DiscoverySource.SSDP),
+                    ProtocolHost("192.0.2.2", DiscoverySource.MDNS, "speaker"),
+                )
+            },
+            arpNeighborReader = { emptyList() },
+            reachabilityProbe = { _, _ -> false },
+        )
+
+        val report = scanner.scan(
+            NetworkSnapshot(
+                wifiConnected = true,
+                gateway = "192.0.2.1",
+                localAddress = "192.0.2.1",
+                prefixLength = 30,
+            ),
+        )
+
+        val device = report.devices.single()
+        assertEquals(setOf(DeviceDataSource.MDNS, DeviceDataSource.SSDP), device.observations.map { it.source }.toSet())
+        assertEquals("speaker", device.name)
+        assertEquals(DeviceStatus.UNKNOWN, device.status)
+        assertEquals(Presence.RESPONDED, device.presence)
+    }
 }

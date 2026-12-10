@@ -31,16 +31,10 @@ class AndroidStandardProtocolDiscovery(context: Context) : ProtocolHostDiscovery
         return try {
             lock.setReferenceCounted(false)
             lock.acquire()
-            (discoverSsdp(activeNetwork, networkInterface) + discoverMdns(activeNetwork, networkInterface))
-                .groupBy { it.ipAddress }
-                .map { (ip, matches) ->
-                    val namedMatch = matches.firstOrNull { !it.name.isNullOrBlank() }
-                    ProtocolHost(
-                        ipAddress = ip,
-                        source = namedMatch?.source ?: matches.first().source,
-                        name = namedMatch?.name,
-                    )
-                }
+            preserveProtocolHostObservations(
+                ssdp = discoverSsdp(activeNetwork, networkInterface),
+                mdns = discoverMdns(activeNetwork, networkInterface),
+            )
         } catch (_: Exception) {
             emptyList()
         } finally {
@@ -149,3 +143,9 @@ class AndroidStandardProtocolDiscovery(context: Context) : ProtocolHostDiscovery
         )
     }
 }
+
+/** Keeps one observation per protocol source even when both protocols report the same host. */
+internal fun preserveProtocolHostObservations(
+    ssdp: List<ProtocolHost>,
+    mdns: List<ProtocolHost>,
+): List<ProtocolHost> = (ssdp + mdns).distinct()
