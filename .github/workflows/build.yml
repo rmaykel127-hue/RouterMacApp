@@ -14,15 +14,11 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: Extraer proyecto ZIP
+      - name: Verificar estructura Android
         run: |
-          test -f RouterMacApp_compilable.zip
-          unzip -tq RouterMacApp_compilable.zip
-          mkdir -p proyecto
-          unzip -q RouterMacApp_compilable.zip -d proyecto
-          test -f proyecto/settings.gradle.kts
-          test -f proyecto/app/build.gradle.kts
-          test -f proyecto/app/src/main/AndroidManifest.xml
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
 
       - name: Configurar Java
         uses: actions/setup-java@v4
@@ -41,14 +37,15 @@ jobs:
         with:
           gradle-version: '8.13'
 
+      - name: Ejecutar pruebas unitarias
+        run: gradle testDebugUnitTest --stacktrace
+
       - name: Compilar APK
-        run: |
-          cd proyecto
-          gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
         with:
           name: RouterMac-debug
-          path: proyecto/app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

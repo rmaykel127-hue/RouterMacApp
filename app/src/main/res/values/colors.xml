@@ -1,0 +1,9 @@
+<resources>
+    <color name="navy_background">#07111F</color>
+    <color name="navy_surface">#101D2E</color>
+    <color name="cyan_accent">#59DDF5</color>
+    <color name="violet_accent">#A99BFF</color>
+    <color name="card_stroke">#29415A</color>
+    <color name="text_muted">#A9B8C8</color>
+    <color name="white">#F6FAFF</color>
+</resources>

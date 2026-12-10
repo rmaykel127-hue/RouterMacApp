@@ -1,0 +1,97 @@
+package com.maykel.routermac.ui
+
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
+import com.maykel.routermac.R
+import com.maykel.routermac.network.DeviceRecord
+import com.maykel.routermac.network.Presence
+
+class DeviceListAdapter(
+    private val onDeviceSelected: (DeviceRecord) -> Unit,
+) : RecyclerView.Adapter<DeviceListAdapter.DeviceViewHolder>() {
+    private var allDevices: List<DeviceRecord> = emptyList()
+    private var visibleDevices: List<DeviceRecord> = emptyList()
+    private var query: String = ""
+    private var filter: DeviceFilter = DeviceFilter.ALL
+    private var newlyDiscovered: Set<String> = emptySet()
+
+    fun submit(devices: List<DeviceRecord>, newIdentities: Set<String> = emptySet()) {
+        allDevices = devices
+        newlyDiscovered = newIdentities
+        applyFilter()
+    }
+
+    fun setQuery(value: String) {
+        query = value.trim()
+        applyFilter()
+    }
+
+    fun setFilter(value: DeviceFilter) {
+        filter = value
+        applyFilter()
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): DeviceViewHolder =
+        DeviceViewHolder(
+            LayoutInflater.from(parent.context).inflate(R.layout.item_device, parent, false),
+            onDeviceSelected,
+        )
+
+    override fun onBindViewHolder(holder: DeviceViewHolder, position: Int) =
+        holder.bind(visibleDevices[position], identityFor(visibleDevices[position]) in newlyDiscovered)
+
+    override fun getItemCount(): Int = visibleDevices.size
+
+    private fun applyFilter() {
+        visibleDevices = allDevices.filter { device ->
+            val filterMatches = when (filter) {
+                DeviceFilter.ALL -> true
+                DeviceFilter.RESPONDED -> device.presence == Presence.RESPONDED
+                DeviceFilter.UNKNOWN -> device.presence == Presence.UNKNOWN
+            }
+            val searchText = listOfNotNull(device.name, device.ipAddress, device.macAddress, device.manufacturer)
+                .joinToString(" ")
+            filterMatches && searchText.contains(query, ignoreCase = true)
+        }
+        notifyDataSetChanged()
+    }
+
+    private fun identityFor(device: DeviceRecord): String =
+        device.macAddress?.takeIf { it.isNotBlank() }?.uppercase() ?: "ip:${device.ipAddress}"
+
+    class DeviceViewHolder(
+        itemView: View,
+        private val onDeviceSelected: (DeviceRecord) -> Unit,
+    ) : RecyclerView.ViewHolder(itemView) {
+        private val name: TextView = itemView.findViewById(R.id.deviceName)
+        private val ip: TextView = itemView.findViewById(R.id.deviceIp)
+        private val meta: TextView = itemView.findViewById(R.id.deviceMeta)
+        private val state: TextView = itemView.findViewById(R.id.deviceState)
+        private val blockButton: Button = itemView.findViewById(R.id.deviceBlockButton)
+
+        fun bind(device: DeviceRecord, isNew: Boolean) {
+            name.text = device.name ?: "Dispositivo ${device.ipAddress.substringAfterLast('.')}"
+            ip.text = "IP  ${device.ipAddress}"
+            meta.text = buildList {
+                add("MAC  ${device.macAddress ?: "No disponible en Android"}")
+                add("Fabricante  ${device.manufacturer ?: "Desconocido"}")
+            }.joinToString("   ·   ")
+            val observation = when (device.presence) {
+                Presence.RESPONDED -> "RESPONDIÓ A LA COMPROBACIÓN · ACTIVO"
+                Presence.UNKNOWN -> "VISTO EN ARP · ESTADO SIN CONFIRMAR"
+            }
+            state.text = if (isNew) "NUEVO · $observation" else observation
+            blockButton.isEnabled = false
+            blockButton.text = "Bloqueo no disponible para este router"
+            blockButton.setOnClickListener(null)
+            itemView.setOnClickListener { onDeviceSelected(device) }
+        }
+
+    }
+}
+
+enum class DeviceFilter { ALL, RESPONDED, UNKNOWN }
