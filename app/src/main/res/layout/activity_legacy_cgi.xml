@@ -6,22 +6,15 @@
         android:layout_width="match_parent" android:layout_height="wrap_content">
         <TextView android:text="Router MAC" android:textSize="28sp" android:textStyle="bold"
             android:layout_width="wrap_content" android:layout_height="wrap_content"/>
-        <TextView android:text="Compatibilidad experimental para un firmware CGI concreto. Usa la IP detectada o configura manualmente; no se verifica el resultado del bloqueo."
+        <TextView android:text="Acceso manual a la interfaz HTTPS local. Router MAC no inspecciona sus páginas ni realiza cambios desde esta pantalla."
             android:layout_marginTop="8dp" android:layout_width="match_parent" android:layout_height="wrap_content"/>
         <TextView android:id="@+id/status" android:text="Sin conectar"
             android:layout_marginTop="12dp" android:layout_width="match_parent" android:layout_height="wrap_content"/>
-        <EditText android:id="@+id/routerIp" android:hint="URL del router (HTTPS preferido)"
+        <EditText android:id="@+id/routerIp" android:hint="IP privada HTTPS del router"
             android:inputType="textUri"
             android:layout_marginTop="20dp" android:layout_width="match_parent" android:layout_height="wrap_content"/>
-        <EditText android:id="@+id/mac" android:hint="MAC (AA:BB:CC:DD:EE:FF)"
-            android:inputType="text" android:layout_marginTop="12dp"
-            android:layout_width="match_parent" android:layout_height="wrap_content"/>
         <Button android:id="@+id/connect" android:text="Conectar y leer router"
             android:layout_marginTop="16dp" android:layout_width="match_parent" android:layout_height="wrap_content"/>
-        <Button android:id="@+id/block" android:text="Bloquear MAC" android:enabled="false"
-            android:layout_marginTop="10dp" android:layout_width="match_parent" android:layout_height="wrap_content"/>
-        <Button android:id="@+id/unblock" android:text="Desbloquear MAC" android:enabled="false"
-            android:layout_marginTop="10dp" android:layout_width="match_parent" android:layout_height="wrap_content"/>
         <WebView android:id="@+id/routerWeb"
             android:layout_width="1dp" android:layout_height="1dp" android:visibility="visible"
             android:alpha="0.01" />

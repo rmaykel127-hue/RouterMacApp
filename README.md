@@ -10,7 +10,7 @@ Android project for best-effort local network discovery and, over time, verified
 - Displays responding hosts and unconfirmed ARP entries, with search, status filters, new-device highlighting, and a local bounded history. Missing responses are not called disconnected.
 - Provides a capability-based `RouterAdapter` contract and a blocking manager that requires an authenticated session, explicit confirmation, and a matching verified resulting state.
 - Includes an Android Keystore-backed credential store scaffold; it is not connected to an adapter or UI yet.
-- Keeps the old CGI WebView in a separate, explicitly experimental activity. It is not auto-selected and reports its operations as unconfirmed. It is not considered a supported vendor adapter.
+- Keeps a manual HTTPS-only view of the router interface in a separate activity. JavaScript and router-side automation are disabled; the app does not claim to block devices.
 
 No router model or firmware has been tested, so router-driven blocking is unavailable in the universal screen. See [router compatibility and verification status](docs/ROUTER_COMPATIBILITY.md).
 
@@ -18,11 +18,11 @@ No router model or firmware has been tested, so router-driven blocking is unavai
 
 Android apps cannot reliably obtain every LAN client's MAC address. Android 10 and newer restrict access to `/proc/net`; the ARP lookup is therefore best-effort. Reachability, mDNS, and SSDP may miss sleeping, filtered, isolated, or non-advertising devices. A manufacturer is shown as unknown unless future verified data supports it.
 
-Credentials are not currently collected or saved by the universal screen. The legacy WebView sends credentials only to the manually selected router endpoint and disables third-party cookies and mixed content. HTTP remains enabled for legacy router firmware; use HTTPS when the router supports it, and do not bypass certificate errors. The legacy interface is not a verified blocking method. Device history is stored locally in the app sandbox; Android backup is disabled.
+Credentials are not collected or saved by the universal screen. The legacy WebView opens only an explicitly selected private IPv4 host over HTTPS, disables JavaScript, DOM storage, file/content access and mixed content, and keeps normal TLS certificate validation. Cleartext traffic is disabled for the app. Router login forms that require HTTP or JavaScript are not supported by this screen. Device history is stored locally in the app sandbox; Android backup is disabled. See [security audit and Play Protect review procedure](docs/SECURITY_AUDIT.md).
 
 ## Build and tests
 
-GitHub Actions configures JDK 17, Android SDK Platform 35 / Build Tools 35.0.0, runs `gradle testDebugUnitTest`, then builds `assembleDebug`. The downloadable workflow artifact is `RouterMac-debug` and contains `app-debug.apk`.
+GitHub Actions is configured for pushes to `main` and manual runs. It configures JDK 17, Android SDK Platform 35 / Build Tools 35.0.0, runs `gradle testDebugUnitTest`, then builds `assembleDebug`. The downloadable workflow artifact is `RouterMac-debug` and contains `app-debug.apk`.
 
 For a local build with Android SDK Platform 35 installed:
 
