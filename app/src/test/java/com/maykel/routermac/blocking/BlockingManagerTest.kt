@@ -1,6 +1,6 @@
 package com.maykel.routermac.blocking
 
-import com.maykel.routermac.network.DeviceRecord
+import com.maykel.routermac.network.DeviceObservation
 import com.maykel.routermac.router.DeviceAccessState
 import com.maykel.routermac.router.OperationStatus
 import com.maykel.routermac.router.RouterAdapter
@@ -68,8 +68,9 @@ class BlockingManagerTest {
         override val id = "test"
         override val displayName = "Test router"
         override val capabilities = RouterCapabilities(canBlockDevices = true, canUnblockDevices = true)
+        override val compatibility = null
 
-        override suspend fun listAssociatedDevices(): Result<List<DeviceRecord>> = Result.success(emptyList())
+        override suspend fun readDeviceObservations(): Result<List<DeviceObservation>> = Result.success(emptyList())
 
         override suspend fun setDeviceBlocked(
             session: RouterSession,

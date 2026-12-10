@@ -29,6 +29,17 @@ class DeviceMergerTest {
     }
 
     @Test
+    fun topologyIsRetainedAsItsOwnObservationSource() {
+        val record = DeviceMerger.merge(
+            listOf(observation(DeviceDataSource.TOPOLOGY, "192.168.1.23", "AA:BB:CC:DD:EE:08")),
+        ).single()
+
+        assertEquals(DiscoverySource.ROUTER, record.source)
+        assertEquals(listOf(DeviceDataSource.TOPOLOGY), record.observations.map { it.source })
+        assertEquals(DeviceStatus.UNKNOWN, record.status)
+    }
+
+    @Test
     fun fallsBackToIpOnlyWhenOneObservationHasNoMac() {
         val records = DeviceMerger.merge(
             listOf(
@@ -70,6 +81,36 @@ class DeviceMergerTest {
     }
 
     @Test
+    fun ipReassignmentKeepsMacIdentitiesSeparateAndDoesNotTransferStatus() {
+        val observations = listOf(
+            observation(DeviceDataSource.DHCP, "192.168.1.42", "AA:BB:CC:DD:EE:21", status = DeviceStatus.OFFLINE, time = 1),
+            observation(DeviceDataSource.WLAN, "192.168.1.42", "AA:BB:CC:DD:EE:22", status = DeviceStatus.ONLINE, time = 2),
+        )
+
+        val records = DeviceMerger.merge(observations)
+
+        assertEquals(2, records.size)
+        assertEquals(
+            mapOf("AA:BB:CC:DD:EE:21" to DeviceStatus.OFFLINE, "AA:BB:CC:DD:EE:22" to DeviceStatus.ONLINE),
+            records.associate { it.macAddress!! to it.status },
+        )
+    }
+
+    @Test
+    fun sameMacKeepsIdentityWhenItsIpIsReassigned() {
+        val record = DeviceMerger.merge(
+            listOf(
+                observation(DeviceDataSource.DHCP, "192.168.1.43", "aa:bb:cc:dd:ee:23", time = 1),
+                observation(DeviceDataSource.WLAN, "192.168.1.44", "AA:BB:CC:DD:EE:23", time = 2),
+            ),
+        ).single()
+
+        assertEquals("AA:BB:CC:DD:EE:23", record.macAddress)
+        assertEquals("192.168.1.44", record.ipAddress)
+        assertEquals(2, record.observations.size)
+    }
+
+    @Test
     fun ipOnlyObservationCannotBridgeDevicesWithDifferentMacAddresses() {
         val rows = listOf(
             observation(DeviceDataSource.DHCP, "192.168.1.41", "AA:BB:CC:DD:EE:13"),
@@ -91,6 +132,24 @@ class DeviceMergerTest {
             listOf(observation(DeviceDataSource.LAN, "192.168.1.50", "AA:BB:CC:DD:EE:05")),
         ).single()
 
+        assertEquals(DeviceStatus.UNKNOWN, record.status)
+        assertEquals(Presence.UNKNOWN, record.presence)
+    }
+
+    @Test
+    fun incompleteTopologyObservationIsRetainedWithoutInventedFields() {
+        val observation = DeviceObservation(
+            source = DeviceDataSource.TOPOLOGY,
+            ipAddress = "192.168.1.55",
+            macAddress = "AA:BB:CC:DD:EE:25",
+            observedAtEpochMillis = 9,
+        )
+
+        val record = DeviceMerger.merge(listOf(observation)).single()
+
+        assertEquals(listOf(observation), record.observations)
+        assertEquals(null, record.name)
+        assertEquals(null, record.manufacturer)
         assertEquals(DeviceStatus.UNKNOWN, record.status)
         assertEquals(Presence.UNKNOWN, record.presence)
     }
@@ -168,11 +227,38 @@ class DeviceMergerTest {
         ).single()
 
         assertEquals(DeviceStatus.UNKNOWN, record.status)
+        assertEquals(Presence.UNKNOWN, record.presence)
+    }
+
+    @Test
+    fun nonRouterStatusCannotOverrideUnknownRouterState() {
+        val record = DeviceMerger.merge(
+            listOf(
+                observation(DeviceDataSource.DHCP, "192.168.1.61", "AA:BB:CC:DD:EE:26"),
+                observation(DeviceDataSource.MDNS, "192.168.1.61", "AA:BB:CC:DD:EE:26", status = DeviceStatus.ONLINE),
+            ),
+        ).single()
+
+        assertEquals(DeviceStatus.UNKNOWN, record.status)
+        assertEquals(Presence.RESPONDED, record.presence)
     }
 
     @Test
     fun ignoresRowsWithoutAnIpBecauseTheyCannotIdentifyACommonDeviceYet() {
         assertTrue(DeviceMerger.merge(listOf(observation(DeviceDataSource.WLAN, ip = null, mac = "AA:BB:CC:DD:EE:07"))).isEmpty())
+    }
+
+    @Test
+    fun persistentIdentityRequiresNormalizedValidMacAndNeverFallsBackToIp() {
+        val withMac = DeviceMerger.merge(
+            listOf(observation(DeviceDataSource.DHCP, "192.168.1.62", "aa:bb:cc:dd:ee:27")),
+        ).single()
+        val withoutMac = DeviceMerger.merge(
+            listOf(observation(DeviceDataSource.MDNS, "192.168.1.62", mac = null)),
+        ).single()
+
+        assertEquals("AA:BB:CC:DD:EE:27", withMac.stableIdentity())
+        assertEquals(null, withoutMac.stableIdentity())
     }
 
     private fun observation(

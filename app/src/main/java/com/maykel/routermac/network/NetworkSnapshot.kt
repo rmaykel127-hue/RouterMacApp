@@ -41,7 +41,7 @@ data class DeviceRecord(
 /** Status is only authoritative when a router observation explicitly reports it. */
 enum class DeviceStatus { ONLINE, OFFLINE, UNKNOWN }
 
-enum class DeviceDataSource { LAN, DHCP, WLAN, REACHABILITY_PROBE, ARP_NEIGHBOR_TABLE, MDNS, SSDP }
+enum class DeviceDataSource { LAN, DHCP, WLAN, TOPOLOGY, REACHABILITY_PROBE, ARP_NEIGHBOR_TABLE, MDNS, SSDP }
 
 /** One source's view of a device. Null fields mean that source did not report that field. */
 data class DeviceObservation(
@@ -106,7 +106,11 @@ object DeviceMerger {
 
     private fun toDevice(group: List<DeviceObservation>): DeviceRecord? {
         val latestFirst = group.sortedByDescending { it.observedAtEpochMillis }
-        val statuses = group.mapNotNull { it.status }.distinct()
+        val statuses = group.asSequence()
+            .filter { it.source in ROUTER_STATUS_SOURCES }
+            .mapNotNull { it.status }
+            .distinct()
+            .toList()
         val status = if (statuses.size == 1) statuses.single() else DeviceStatus.UNKNOWN
         val ip = latestFirst.firstNotNullOfOrNull { it.ipAddress?.takeIf(String::isNotBlank) } ?: return null
         val mac = group.firstNotNullOfOrNull { normalizeMac(it.macAddress) }
@@ -133,7 +137,7 @@ object DeviceMerger {
 
     private fun DeviceDataSource.toDiscoverySource(): DiscoverySource = when (this) {
         DeviceDataSource.LAN, DeviceDataSource.DHCP -> DiscoverySource.ROUTER
-        DeviceDataSource.WLAN -> DiscoverySource.ROUTER
+        DeviceDataSource.WLAN, DeviceDataSource.TOPOLOGY -> DiscoverySource.ROUTER
         DeviceDataSource.REACHABILITY_PROBE -> DiscoverySource.REACHABILITY_PROBE
         DeviceDataSource.ARP_NEIGHBOR_TABLE -> DiscoverySource.ARP_NEIGHBOR_TABLE
         DeviceDataSource.MDNS -> DiscoverySource.MDNS
@@ -141,7 +145,17 @@ object DeviceMerger {
     }
 
     private val MAC_PATTERN = Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
+    private val ROUTER_STATUS_SOURCES = setOf(
+        DeviceDataSource.LAN,
+        DeviceDataSource.DHCP,
+        DeviceDataSource.WLAN,
+        DeviceDataSource.TOPOLOGY,
+    )
 }
+
+/** A MAC is the only stable identity currently safe for persisted "new device" labels. */
+fun DeviceRecord.stableIdentity(): String? = macAddress?.trim()?.uppercase()
+    ?.takeIf { Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){5}$").matches(it) }
 
 enum class Presence { RESPONDED, UNKNOWN }
 enum class DiscoverySource { REACHABILITY_PROBE, ARP_NEIGHBOR_TABLE, MDNS, SSDP, ROUTER }

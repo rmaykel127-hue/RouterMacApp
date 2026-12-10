@@ -11,6 +11,7 @@ import com.maykel.routermac.network.DeviceRecord
 import com.maykel.routermac.network.DeviceDataSource
 import com.maykel.routermac.network.DeviceStatus
 import com.maykel.routermac.network.Presence
+import com.maykel.routermac.network.stableIdentity
 import com.maykel.routermac.network.statusDescription
 
 class DeviceListAdapter(
@@ -45,7 +46,10 @@ class DeviceListAdapter(
         )
 
     override fun onBindViewHolder(holder: DeviceViewHolder, position: Int) =
-        holder.bind(visibleDevices[position], identityFor(visibleDevices[position]) in newlyDiscovered)
+        holder.bind(
+            visibleDevices[position],
+            visibleDevices[position].stableIdentity()?.let(newlyDiscovered::contains) == true,
+        )
 
     override fun getItemCount(): Int = visibleDevices.size
 
@@ -65,9 +69,6 @@ class DeviceListAdapter(
         }
         notifyDataSetChanged()
     }
-
-    private fun identityFor(device: DeviceRecord): String =
-        device.macAddress?.takeIf { it.isNotBlank() }?.uppercase() ?: "ip:${device.ipAddress}"
 
     class DeviceViewHolder(
         itemView: View,
@@ -100,6 +101,7 @@ class DeviceListAdapter(
             DeviceDataSource.LAN -> "LAN"
             DeviceDataSource.DHCP -> "DHCP"
             DeviceDataSource.WLAN -> "WLAN"
+            DeviceDataSource.TOPOLOGY -> "Topology"
             DeviceDataSource.REACHABILITY_PROBE -> "Sonda de alcance"
             DeviceDataSource.ARP_NEIGHBOR_TABLE -> "ARP"
             DeviceDataSource.MDNS -> "mDNS"

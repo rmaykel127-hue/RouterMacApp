@@ -2,6 +2,7 @@ package com.maykel.routermac.device
 
 import android.content.Context
 import com.maykel.routermac.network.DeviceRecord
+import com.maykel.routermac.network.stableIdentity
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -23,7 +24,9 @@ class DeviceHistoryStore(context: Context) {
         val records = read().associateByTo(linkedMapOf()) { it.identity }
         val newIdentities = linkedSetOf<String>()
         devices.forEach { device ->
-            val identity = identityFor(device)
+            // An IP can be reassigned, so devices without a valid MAC are not persisted
+            // as stable identities and cannot be incorrectly labeled "new" later.
+            val identity = device.stableIdentity() ?: return@forEach
             val previous = records[identity]
             if (previous == null) newIdentities += identity
             records[identity] = DeviceHistoryEntry(
@@ -80,9 +83,6 @@ class DeviceHistoryStore(context: Context) {
         }
         preferences.edit().putString(KEY_HISTORY, json.toString()).apply()
     }
-
-    private fun identityFor(device: DeviceRecord): String =
-        device.macAddress?.takeIf { it.isNotBlank() }?.uppercase() ?: "ip:${device.ipAddress}"
 
     companion object {
         private const val PREFS_NAME = "local_device_history"
